@@ -76,6 +76,10 @@
 </div>
 
 <script>
+  // ПУБЛИЧНЫЙ БЭКЕНД (ngrok)
+  const BACKEND = "https://4d0c3cc3dc7b.ngrok-free.app";
+  const WS_URL  = BACKEND.replace("https","wss");
+
 /** ==========
  * СЕТЬ (WS)
  * ========== */
@@ -102,7 +106,8 @@ function escapeHtml(s){ return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 
 function connect() {
   if (state.ws) state.ws.close();
-  state.ws = new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host);
+  state.ws = new WebSocket(WS_URL);
+
   state.ws.onopen = () => {
     state.ws.send(JSON.stringify({ type:"join", roomId: state.roomId, playerId: state.me.id, name: state.me.name }));
   };
@@ -295,3 +300,4 @@ function mulberry32(a){ return function(){ let t=a+=0x6D2B79F5; t=Math.imul(t^t>
 </script>
 </body>
 </html>
+
