@@ -9,17 +9,17 @@
   *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#0b0e12,#0a0c10);color:var(--text);font:14px/1.4 ui-sans-serif,system-ui,Segoe UI,Roboto}
   header{padding:10px 14px;border-bottom:1px solid #1d2531; display:flex; gap:12px; align-items:center}
   header .brand{font-weight:700;letter-spacing:.5px}
-  #main{display:grid; grid-template-columns: 320px 1fr 360px; gap:10px; padding:10px; height: calc(100vh - 52px);}
+  #main{display:grid; grid-template-columns: 320px 1fr 380px; gap:10px; padding:10px; height: calc(100vh - 52px);}
   .panel{background:var(--panel); border:1px solid #1d2531; border-radius:14px; overflow:hidden; display:flex; flex-direction:column; min-height:0}
   .panel h3{margin:0;padding:10px 12px;border-bottom:1px solid #1d2531;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
   #mapWrap{position:relative;}
   #map{display:block; width:100%; height:100%;}
-  #fog{position:absolute; left:0; top:0; pointer-events:none; mix-blend-mode:multiply}
+  #fog{position:absolute; left:0; top:0; pointer-events:none;}
   #chatLog{padding:12px; overflow:auto; gap:8px; display:flex; flex-direction:column}
   .msg{background:#0f141c; border:1px solid #1a2230; border-radius:10px; padding:10px;}
   .msg .by{color:var(--muted); font-size:12px; margin-bottom:4px}
   .msg.gm{border-color:#203045; background:#0c1823;}
-  #composer{display:flex; gap:8px; padding:10px; border-top:1px solid #1d2531}
+  #composer{display:flex; gap:8px; padding:10px; border-top:1px solid #1d2531; align-items:center}
   #composer input, #composer button, #composer select{border-radius:10px; border:1px solid #263243; background:#101826; color:var(--text); padding:8px 10px;}
   #composer input{flex:1}
   .row{display:flex;gap:8px; padding:8px; align-items:center}
@@ -29,6 +29,8 @@
   .muted{color:var(--muted)}
   .mono{font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px}
   .small{font-size:12px}
+  .hint{color:#9fb2c8; font-size:12px; padding:0 8px 8px}
+  input[type="checkbox"]{accent-color:#67d6ff}
 </style>
 </head>
 <body>
@@ -36,7 +38,9 @@
   <div class="brand">DNDeus</div>
   <div class="muted small">Офлайн-ведущий на твоём ноуте</div>
 </header>
+
 <div id="main">
+  <!-- ЛЕВАЯ ПАНЕЛЬ -->
   <section class="panel">
     <h3>Игроки</h3>
     <div class="list" id="players"></div>
@@ -57,44 +61,58 @@
       <div id="truths"></div>
       <div class="row"><input id="truthInput" placeholder="Добавить истину"/><button id="truthAdd">OK</button></div>
     </div>
+
+    <h3>Персонаж</h3>
+    <div class="list">
+      <input id="pcClass" placeholder="Класс/роль"/>
+      <input id="pcHP" placeholder="HP" type="number"/>
+      <input id="pcInv" placeholder="Инвентарь: меч, зелье..."/>
+      <button id="pcSave">Сохранить лист</button>
+      <div class="hint">Лист отправляется мастеру и синкается у всех.</div>
+    </div>
   </section>
 
+  <!-- КАРТА -->
   <section class="panel" id="mapWrap">
     <h3>Карта</h3>
     <canvas id="map"></canvas>
     <canvas id="fog"></canvas>
   </section>
 
+  <!-- ПРАВАЯ ПАНЕЛЬ -->
   <section class="panel">
     <h3>Сюжет</h3>
     <div id="chatLog"></div>
     <div id="composer">
       <input id="userInput" placeholder="Что делает твой персонаж?"/>
+      <label class="small"><input type="checkbox" id="whisper"> шёпот мастеру</label>
       <button id="sendBtn">Отправить</button>
     </div>
   </section>
 </div>
 
 <script>
-  // ПУБЛИЧНЫЙ БЭКЕНД (ngrok)
-  const BACKEND = "https://4d0c3cc3dc7b.ngrok-free.app";
-  const WS_URL  = BACKEND.replace("https","wss");
+/* ===== Конфиг сети ===== */
+const BACKEND = "https://4d0c3cc3dc7b.ngrok-free.app";   // <<-- ПОДСТАВЬ СВОЙ URL
+const WS_URL  = BACKEND.replace("https","wss");
 
-/** ==========
- * СЕТЬ (WS)
- * ========== */
+/* ===== Глобальное состояние ===== */
 const state = {
   me: { id: crypto.randomUUID(), name: "" },
   roomId: "default",
   ws: null,
   world: null,
-  seed: 0
+  seed: 0,
+  pos: { x: 400, y: 300 },
+  reveals: []
 };
 
 const chatLog = document.getElementById("chatLog");
 const playersDiv = document.getElementById("players");
 const truthsDiv = document.getElementById("truths");
 
+/* ===== Утилиты UI ===== */
+function escapeHtml(s){ return (s||"").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function logMsg(by, text, cls=""){
   const d = document.createElement("div");
   d.className = "msg "+cls;
@@ -102,12 +120,11 @@ function logMsg(by, text, cls=""){
   chatLog.appendChild(d);
   chatLog.scrollTop = chatLog.scrollHeight;
 }
-function escapeHtml(s){ return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
+/* ===== WebSocket ===== */
 function connect() {
   if (state.ws) state.ws.close();
   state.ws = new WebSocket(WS_URL);
-
   state.ws.onopen = () => {
     state.ws.send(JSON.stringify({ type:"join", roomId: state.roomId, playerId: state.me.id, name: state.me.name }));
   };
@@ -120,11 +137,17 @@ function connect() {
     } else if (m.type === "map:seed") {
       state.seed = m.seed|0; drawMap();
     } else if (m.type === "player:update") {
-      // н/з пока
+      if (m.players) renderPlayers(m.players);
     } else if (m.type === "dice:public") {
       logMsg("Кубы", `${m.by}: ${m.formula} → ${m.result.total} [${m.result.parts.join(", ")}]`, "");
     } else if (m.type === "gm:reply") {
+      if (m.pos) state.pos = m.pos;
+      if (m.reveals) state.reveals = m.reveals;
+      if (m.truths) renderTruths(m.truths);
       logMsg("Мастер", m.text, "gm");
+      drawMap();
+      // Если мастер запросил бросок
+      if (Array.isArray(m.askrolls) && m.askrolls.length) promptAskRoll(m.askrolls[0]);
     } else if (m.type === "truths") {
       renderTruths(m.truths);
     } else if (m.type === "error") {
@@ -133,9 +156,12 @@ function connect() {
   };
 }
 
+/* ===== Применение состояния комнаты ===== */
 function applyState(s) {
   state.world = s.world;
   state.seed = s.seed;
+  state.pos = s.pos || state.pos;
+  state.reveals = Array.isArray(s.reveals) ? s.reveals : [];
   renderPlayers(s.players);
   renderTruths(s.truths||[]);
   drawMap();
@@ -145,7 +171,8 @@ function renderPlayers(playersObj){
   playersDiv.innerHTML = "";
   Object.values(playersObj).forEach(p=>{
     const div = document.createElement("div");
-    div.innerHTML = `<span class="badge">${escapeHtml(p.name||"Игрок")}</span> <span class="muted small">${p.connected?"в сети":"офлайн"}</span>`;
+    const info = (p.sheet?.class || p.sheet?.hp) ? `<div class="small">Класс: ${escapeHtml(p.sheet.class||"?")}, HP: ${p.sheet.hp ?? "?"}</div>` : "";
+    div.innerHTML = `<span class="badge">${escapeHtml(p.name||"Игрок")}</span> <span class="muted small">${p.connected?"в сети":"офлайн"}</span>${info}`;
     playersDiv.appendChild(div);
   });
 }
@@ -160,9 +187,7 @@ function renderTruths(list){
   });
 }
 
-/** ========
- * UI
- * ======== */
+/* ====== UI события ====== */
 document.getElementById("joinBtn").onclick = ()=>{
   state.me.name = document.getElementById("playerName").value.trim() || "Безымянный";
   state.roomId = document.getElementById("roomId").value.trim() || "default";
@@ -172,7 +197,8 @@ document.getElementById("sendBtn").onclick = ()=>{
   const val = document.getElementById("userInput").value.trim();
   if (!val) return;
   logMsg(state.me.name, val);
-  state.ws?.send(JSON.stringify({ type:"gm:prompt", userInput: val }));
+  const isPrivate = document.getElementById("whisper").checked;
+  state.ws?.send(JSON.stringify({ type:"gm:prompt", userInput: val, private: isPrivate }));
   document.getElementById("userInput").value = "";
 };
 document.getElementById("rollBtn").onclick = ()=>{
@@ -189,10 +215,16 @@ document.getElementById("truthAdd").onclick = ()=>{
   state.ws?.send(JSON.stringify({ type:"truths:add", text: t }));
   document.getElementById("truthInput").value = "";
 };
+document.getElementById("pcSave").onclick = ()=>{
+  const sheet = {
+    class: document.getElementById("pcClass").value.trim(),
+    hp: parseInt(document.getElementById("pcHP").value||"0",10),
+    inventory: document.getElementById("pcInv").value.split(",").map(s=>s.trim()).filter(Boolean)
+  };
+  state.ws?.send(JSON.stringify({ type:"player:sheet", sheet }));
+};
 
-/** ==========
- * КАРТА
- * ========== */
+/* ====== Карта ====== */
 const map = document.getElementById("map");
 const fog = document.getElementById("fog");
 const ctx = map.getContext("2d");
@@ -213,59 +245,61 @@ function drawMap() {
   const seed = state.seed|0;
   const noise = makeNoise(seed);
 
-  // биомы: вода, побережье, равнины, лес, холмы, горы, лед
+  // биомы
   for (let y=0; y<h; y++){
     for (let x=0; x<w; x++){
       const nx = x / w * 4.0, ny = y / h * 4.0;
       const e = noise(nx, ny); // высота
       const m = noise(nx+10, ny-7); // влажность
-
       let c = [12,22,32]; // океан
-      if (e > 0.44) c = [20,35,50];           // мелководье
-      if (e > 0.48) c = [40,70,90];           // побережье
-      if (e > 0.52) c = m>0.5 ? [44,96,58] : [96,110,64]; // равнины/луга
-      if (e > 0.60) c = m>0.6 ? [34,84,52] : [78,102,62]; // леса
-      if (e > 0.68) c = [110,110,90];         // холмы
-      if (e > 0.76) c = [130,128,120];        // горы
-      if (e > 0.86) c = [210,220,230];        // снежные пики
-
+      if (e > 0.44) c = [20,35,50];
+      if (e > 0.48) c = [40,70,90];
+      if (e > 0.52) c = m>0.5 ? [44,96,58] : [96,110,64];
+      if (e > 0.60) c = m>0.6 ? [34,84,52] : [78,102,62];
+      if (e > 0.68) c = [110,110,90];
+      if (e > 0.76) c = [130,128,120];
+      if (e > 0.86) c = [210,220,230];
       ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
       ctx.fillRect(x,y,1,1);
     }
   }
 
-  // пара городов/дорог (быстро)
+  // города/дороги (для вида)
   ctx.fillStyle = "#ffd166";
   const cities = genCities(seed, w, h, 6);
-  cities.forEach(pt => {
-    ctx.fillRect(pt.x-2, pt.y-2, 4, 4);
-  });
+  cities.forEach(pt => ctx.fillRect(pt.x-2, pt.y-2, 4, 4));
   ctx.strokeStyle = "rgba(255,255,255,0.15)";
   ctx.lineWidth = 2;
   for (let i=0;i<cities.length-1;i++){
-    ctx.beginPath();
-    ctx.moveTo(cities[i].x, cities[i].y);
-    ctx.lineTo(cities[i+1].x, cities[i+1].y);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cities[i].x, cities[i].y);
+    ctx.lineTo(cities[i+1].x, cities[i+1].y); ctx.stroke();
   }
 
-  // туман войны (для красоты)
+  // туман войны: затемнение + вырезанные области reveal
   ftx.clearRect(0,0,w,h);
-  const grd = ftx.createRadialGradient(w*0.5,h*0.5, Math.min(w,h)*0.15, w*0.5,h*0.5, Math.max(w,h)*0.7);
-  grd.addColorStop(0,"rgba(0,0,0,0)");
-  grd.addColorStop(1,"rgba(0,0,0,0.35)");
-  ftx.fillStyle = grd;
+  ftx.fillStyle = "rgba(0,0,0,0.55)";
   ftx.fillRect(0,0,w,h);
+  if (Array.isArray(state.reveals)) {
+    ftx.globalCompositeOperation = "destination-out";
+    state.reveals.forEach(rv=>{
+      const [cx,cy] = rv.center;
+      ftx.beginPath(); ftx.arc(cx, cy, rv.radius, 0, Math.PI*2); ftx.fill();
+    });
+    ftx.globalCompositeOperation = "source-over";
+  }
+
+  // маркер партии
+  ctx.fillStyle = "#ffea00";
+  ctx.beginPath(); ctx.arc(state.pos?.x||0, state.pos?.y||0, 5, 0, Math.PI*2); ctx.fill();
 }
 
+// генерация «городов» и шум
 function genCities(seed,w,h,n){
   const rng = mulberry32(seed^0xA5A5A5);
   const out = [];
   for (let i=0;i<n;i++) out.push({ x: Math.floor(rng()*w), y: Math.floor(rng()*h) });
   return out;
 }
-
-// лёгкий value-noise
 function makeNoise(seed){
   const rng = mulberry32(seed|0);
   const grid = [];
@@ -285,19 +319,24 @@ function makeNoise(seed){
     return lerp(i1,i2,fade(yf));
   };
   return (x,y)=>{
-    // fBm
     let v=0, amp=1, freq=1;
     for (let o=0;o<4;o++){
       v += smooth(x*freq, y*freq)*amp;
       amp *= 0.5; freq *= 2;
     }
-    return v/(1+0.5+0.25+0.125); // нормализация
+    return v/(1+0.5+0.25+0.125);
   };
 }
 function lerp(a,b,t){ return a+(b-a)*t; }
 function fade(t){ return t*t*(3-2*t); }
 function mulberry32(a){ return function(){ let t=a+=0x6D2B79F5; t=Math.imul(t^t>>>15, t|1); t^=t+Math.imul(t^t>>>7, t|61); return ((t^t>>>14)>>>0)/4294967296; } }
+
+/* ===== Запрос броска от мастера ===== */
+function promptAskRoll(req){
+  // req: { who:"any|@playerId", dice:"1d20+3", reason:"..." }
+  const txt = `Нужен бросок: ${req.dice}${req.reason?` — ${req.reason}`:""}. Бросить сейчас?`;
+  if (confirm(txt)) state.ws?.send(JSON.stringify({ type:"dice:public", formula: req.dice }));
+}
 </script>
 </body>
 </html>
-
